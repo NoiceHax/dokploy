@@ -83,10 +83,38 @@ export const backupVolume = async (
 
 	const lockPath = `${VOLUME_BACKUP_LOCK_PATH}-${serviceLockId}`;
 
-	const lockWrapper = (body: string) => `
+	// The service is stopped before the backup runs, so a failure in between
+	// (image pull, tar, no disk space) would otherwise leave it down until the
+	// user reloads it manually. The start command is registered on an EXIT trap
+	// so it always runs, and `start_service` is idempotent so the happy path
+	// still starts the service before uploading to S3.
+	const lockWrapper = (stopCommand: string, startCommand: string) => `
 		set -e
 
 		LOCK_PATH="${lockPath}"
+		LOCK_DIR="$LOCK_PATH.dir"
+		OWNS_LOCK_DIR=0
+		SERVICE_STOPPED=0
+
+		start_service() {
+			if [ "$SERVICE_STOPPED" = "1" ]; then
+				SERVICE_STOPPED=0
+				${startCommand}
+			fi
+		}
+
+		cleanup() {
+			EXIT_CODE=$?
+			trap - EXIT
+			set +e
+			start_service
+			if [ "$OWNS_LOCK_DIR" = "1" ]; then
+				rm -rf "$LOCK_DIR"
+			fi
+			exit $EXIT_CODE
+		}
+
+		trap cleanup EXIT
 
 		echo "Waiting for volume backup lock: $LOCK_PATH"
 
@@ -94,39 +122,39 @@ export const backupVolume = async (
 			exec 9>"$LOCK_PATH"
 			flock 9
 		else
-			LOCK_DIR="$LOCK_PATH.dir"
 			while ! mkdir "$LOCK_DIR" 2>/dev/null; do
 				echo "Waiting for volume backup lock: $LOCK_PATH"
 				sleep 5
 			done
-			trap 'rm -rf "$LOCK_DIR"' EXIT
+			OWNS_LOCK_DIR=1
 		fi
 
 		echo "Volume backup lock acquired"
 
-		${body}
+		${stopCommand}
+		SERVICE_STOPPED=1
+
+		${backupCommand}
+
+		start_service
+
+		${uploadCommand}
 
 		echo "Volume backup lock released"
 	`;
 
-	console.log(
-		lockWrapper(`
-		echo "Volume backup lock acquired"
-		echo "Volume backup lock released"
-	`),
-	);
-
 	if (serviceType === "application") {
-		return lockWrapper(`
+		const stopCommand = `
 		echo "Stopping application to 0 replicas"
 		ACTUAL_REPLICAS=$(docker service inspect ${volumeBackup.application?.appName} --format "{{.Spec.Mode.Replicated.Replicas}}")
 		echo "Actual replicas: $ACTUAL_REPLICAS"
-		docker service update --replicas=0 ${volumeBackup.application?.appName}
-        ${backupCommand}
+		docker service update --replicas=0 ${volumeBackup.application?.appName}`;
+
+		const startCommand = `
 		echo "Starting application to $ACTUAL_REPLICAS replicas"
-        docker service update --replicas=$ACTUAL_REPLICAS --with-registry-auth ${volumeBackup.application?.appName}
-		${uploadCommand}
-  `);
+		docker service update --replicas=$ACTUAL_REPLICAS --with-registry-auth ${volumeBackup.application?.appName}`;
+
+		return lockWrapper(stopCommand, startCommand);
 	}
 	if (serviceType === "compose") {
 		const compose = await findComposeById(
@@ -158,11 +186,6 @@ export const backupVolume = async (
 			echo "Compose container started"
 			`;
 		}
-		return lockWrapper(`
-        ${stopCommand}
-        ${backupCommand}
-        ${startCommand}
-		${uploadCommand}
-  `);
+		return lockWrapper(stopCommand, startCommand);
 	}
 };
