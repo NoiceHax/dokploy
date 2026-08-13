@@ -432,18 +432,26 @@ export const apiReloadApplication = createSchema
 	})
 	.required();
 
+// Only the application and the build type are required, the rest of the fields
+// belong to a specific build type, so they are optional and left untouched when
+// they are not sent.
 export const apiSaveBuildType = createSchema
 	.pick({
 		applicationId: true,
 		buildType: true,
-		dockerfile: true,
-		dockerContextPath: true,
-		dockerBuildStage: true,
-		herokuVersion: true,
-		railpackVersion: true,
 	})
 	.required()
-	.merge(createSchema.pick({ publishDirectory: true, isStaticSpa: true }));
+	.merge(
+		createSchema.pick({
+			dockerfile: true,
+			dockerContextPath: true,
+			dockerBuildStage: true,
+			herokuVersion: true,
+			railpackVersion: true,
+			publishDirectory: true,
+			isStaticSpa: true,
+		}),
+	);
 
 const branchField = z
 	.string()
@@ -536,11 +544,15 @@ export const apiSaveEnvironmentVariables = createSchema
 	.pick({
 		applicationId: true,
 		env: true,
-		buildArgs: true,
-		buildSecrets: true,
-		createEnvFile: true,
 	})
-	.required();
+	.required()
+	.merge(
+		createSchema.pick({
+			buildArgs: true,
+			buildSecrets: true,
+			createEnvFile: true,
+		}),
+	);
 
 export const apiFindMonitoringStats = z.object({
 	appName: z.string().min(1),

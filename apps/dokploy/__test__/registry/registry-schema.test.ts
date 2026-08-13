@@ -73,3 +73,62 @@ describe("Registry Schema - Username case preservation (#4632)", () => {
 		}
 	});
 });
+
+describe("Registry Schema - optional registryType and imagePrefix (#4724)", () => {
+	const credentials = {
+		registryName: "Docker Hub",
+		username: "myuser",
+		password: "mypassword",
+		registryUrl: "docker.io",
+	};
+
+	it("should default registryType to cloud when it is not sent", () => {
+		const result = apiCreateRegistry.safeParse(credentials);
+		expect(result.success).toBe(true);
+		if (result.success) {
+			expect(result.data.registryType).toBe("cloud");
+			expect(result.data.imagePrefix).toBeUndefined();
+		}
+	});
+
+	it("should keep accepting an explicit registryType (backward compat)", () => {
+		const result = apiCreateRegistry.safeParse({
+			...credentials,
+			registryType: "cloud",
+			imagePrefix: null,
+		});
+		expect(result.success).toBe(true);
+		if (result.success) {
+			expect(result.data.registryType).toBe("cloud");
+		}
+	});
+
+	it("should reject any other registryType", () => {
+		const result = apiCreateRegistry.safeParse({
+			...credentials,
+			registryType: "selfHosted",
+		});
+		expect(result.success).toBe(false);
+	});
+
+	it("should still require the credentials", () => {
+		const result = apiCreateRegistry.safeParse({
+			registryName: credentials.registryName,
+			password: credentials.password,
+			registryUrl: credentials.registryUrl,
+		});
+		expect(result.success).toBe(false);
+	});
+
+	it("should also default registryType in apiTestRegistry", () => {
+		const result = apiTestRegistry.safeParse({
+			username: credentials.username,
+			password: credentials.password,
+			registryUrl: credentials.registryUrl,
+		});
+		expect(result.success).toBe(true);
+		if (result.success) {
+			expect(result.data.registryType).toBe("cloud");
+		}
+	});
+});

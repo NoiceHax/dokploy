@@ -72,6 +72,10 @@ const createSchema = createInsertSchema(registry, {
 	imagePrefix: z.string().nullable().optional(),
 });
 
+// "cloud" is the only accepted value and it's also the column default, so API
+// consumers don't have to send it.
+const registryTypeSchema = z.enum(["cloud"]).default("cloud");
+
 export const apiCreateRegistry = createSchema
 	.pick({})
 	.extend({
@@ -79,11 +83,11 @@ export const apiCreateRegistry = createSchema
 		username: registryUsernameSchema,
 		password: z.string().min(1),
 		registryUrl: registryUrlSchema,
-		registryType: z.enum(["cloud"]),
-		imagePrefix: z.string().nullable().optional(),
 	})
 	.required()
 	.extend({
+		registryType: registryTypeSchema,
+		imagePrefix: z.string().nullable().optional(),
 		serverId: z.string().optional(),
 	});
 
@@ -92,7 +96,7 @@ export const apiTestRegistry = createSchema.pick({}).extend({
 	username: registryUsernameSchema,
 	password: z.string().min(1),
 	registryUrl: registryUrlSchema,
-	registryType: z.enum(["cloud"]),
+	registryType: registryTypeSchema,
 	imagePrefix: z.string().nullable().optional(),
 	serverId: z.string().optional(),
 });
